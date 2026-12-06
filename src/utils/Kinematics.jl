@@ -4,6 +4,11 @@ function linear_strain(∇u)
     return symmetric(∇u)
 end
 
+# For C = FᵀF:  (∂C/∂F)ᵢⱼₖₗ = δᵢₗFₖⱼ + Fₖᵢδⱼₗ
+@inline function dCdF(F::Tensor{2, 3})
+    return otimesl(one(F), F') + otimesu(F', one(F))
+end
+
 function _sort_principal_stretches(a::T, b::T, c::T) where T<:Real
     vals = (a, b, c)
     inds = (1, 2, 3)

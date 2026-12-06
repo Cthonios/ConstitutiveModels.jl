@@ -20,6 +20,23 @@ function _test_ad_equal_analytic_for_hyper_pk1_stress(model, props, Z_old, Z_new
     @test all(map((x, y) -> isapprox(x, y, atol = 1e-10, rtol = 1e-10), Ps_ad, Ps_an))
 end
 
+# Directional central differences along a fixed non-symmetric direction:
+# pk1 stress against the energy and the material tangent against the pk1 stress
+const _G_fd = Tensor{2, 3, Float64, 9}((0.2, -0.1, 0.3, 0.05, 0.4, -0.2, 0.1, 0.15, -0.3))
+
+function _test_fd_equal_analytic_for_hyper(model, props, Z_old, Z_new, Δt, ∇us, θ; h = 1e-6, rtol = 1e-6)
+    ψ = z -> helmholtz_free_energy(model, props, Z_old, Z_new, Δt, z, θ)
+    P = z -> pk1_stress(model, props, Z_old, Z_new, Δt, z, θ)
+    for ∇u in ∇us
+        P_an = P(∇u)
+        A_an = material_tangent(model, props, Z_old, Z_new, Δt, ∇u, θ)
+        dψ_fd = (ψ(∇u + h * _G_fd) - ψ(∇u - h * _G_fd)) / (2h)
+        dP_fd = (P(∇u + h * _G_fd) - P(∇u - h * _G_fd)) / (2h)
+        @test abs(P_an ⊡ _G_fd - dψ_fd) <= rtol * (norm(P_an) + norm(A_an ⊡ _G_fd))
+        @test norm(A_an ⊡ _G_fd - dP_fd) <= rtol * norm(A_an ⊡ _G_fd)
+    end
+end
+
 #########################################################
 # ArrudaBoyce
 #########################################################
@@ -198,77 +215,170 @@ end
 #########################################################
 # Hencky
 #########################################################
+# Closed forms with logarithmic principal strains εᵢ = ln λᵢ and J = λ₁λ₂λ₃:
+#   ψ = ½κ(ln J)² + μ|dev ε|²,   σᵢ = [κ ln J + 2μ(εᵢ − ln J/3)] / J
+function _hencky_principal(κ, μ, λ1, λ2, λ3)
+    ε = Vec{3}((log(λ1), log(λ2), log(λ3)))
+    lnJ = sum(ε)
+    e = ε - (lnJ / 3) * Vec{3}((1., 1., 1.))
+    ψ = 0.5κ * lnJ^2 + μ * (e ⋅ e)
+    σ = (κ * lnJ * Vec{3}((1., 1., 1.)) + 2μ * e) / exp(lnJ)
+    return ψ, σ
+end
+
+_hencky_energies(model, props, ∇us) =
+    helmholtz_free_energy.((model,), (props,), (zeros(0),), (zeros(0),), (0.0,), ∇us, (0.0,))
+
+function _test_hencky_derivatives(model, props, ∇us)
+    _test_ad_equal_analytic_for_hyper_pk1_stress(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
+    _test_ad_equal_analytic_for_hyper_material_tangent(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
+    _test_fd_equal_analytic_for_hyper(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
+end
+
+# Simple shear: V has principal stretches λ, 1/λ, 1 with λ = γ/2 + √(1 + γ²/4),
+# rotated by 2θ with tan 2θ = 2/γ, so σ₃₃ = 0 and σ₂₂ = −σ₁₁
 function test_hencky_simple_shear(model, inputs)
     props = initialize_props(model, inputs)
     γ_func = @piecewise_linear begin
-        0.0, 0.00005
-        1.0, 0.05
+        0.0, 0.0
+        1.0, 1.0
     end
     motion = SimpleShear(γ_func)
     history = simulate_material_point(cauchy_stress, model, inputs, motion, 1.0)
     ∇us = map(x -> x.kinematics, history)
     σs = map(x -> x.material_output, history)
-
+    γs = map(x -> x[1, 2], ∇us)
     κ, μ = props[2], props[3]
-    σs_an = map(∇us) do ∇u
-        F   = ∇u + one(∇u)
-        J   = det(F)
-        C   = tdot(F)
-        IC  = inv(C)
-        E   = 0.5 * log(C)
-        A   = κ * tr(E) * one(C) + 2μ * dev(E)
-        S   = IC ⋅ A
-        σ   = symmetric((1 / J) * F ⋅ S ⋅ transpose(F))
-        return σ
+
+    λs = γs / 2 .+ sqrt.(1 .+ γs.^2 / 4)
+    c2θ = γs ./ sqrt.(4 .+ γs.^2)
+    s2θ = 2 ./ sqrt.(4 .+ γs.^2)
+
+    @test all(_hencky_energies(model, props, ∇us) .≈ 2μ * log.(λs).^2)
+
+    σ_xx_an = 2μ * log.(λs) .* c2θ
+    σ_xy_an = 2μ * log.(λs) .* s2θ
+    test_stress_eq(motion, σs, σ_xx_an, -σ_xx_an, zero(σ_xx_an), σ_xy_an; atol = 1e-8)
+
+    _test_hencky_derivatives(model, props, ∇us)
+end
+
+# Pure shear strain: ln V = ln λ (e₁⊗e₂ + e₂⊗e₁) and J = 1
+function test_hencky_pure_shear_strain(model, inputs)
+    props = initialize_props(model, inputs)
+    λ_func = @piecewise_linear begin
+        0.0, 1.0
+        1.0, 1.5
     end
-    σ_xx_an = map(x -> x[1, 1], σs_an)
-    σ_yy_an = map(x -> x[2, 2], σs_an)
-    σ_zz_an = map(x -> x[3, 3], σs_an)
-    σ_xy_an = map(x -> x[1, 2], σs_an)
+    motion = PureShearStrain(λ_func)
+    history = simulate_material_point(cauchy_stress, model, inputs, motion, 1.0)
+    ∇us = map(x -> x.kinematics, history)
+    σs = map(x -> x.material_output, history)
+    λs = map(x -> λ_func(x.time), history)
+    κ, μ = props[2], props[3]
 
-    test_stress_eq(motion, σs, σ_xx_an, σ_yy_an, σ_zz_an, σ_xy_an)
+    @test all(_hencky_energies(model, props, ∇us) .≈ 2μ * log.(λs).^2)
 
-    _test_ad_equal_analytic_for_hyper_material_tangent(
-        model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0;
-        atol = 1e-9, rtol=1e-9
-    )
-    _test_ad_equal_analytic_for_hyper_pk1_stress(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
+    zs = zero(λs)
+    test_stress_eq(motion, σs, zs, zs, zs, 2μ * log.(λs); atol = 1e-8)
+
+    _test_hencky_derivatives(model, props, ∇us)
 end
 
 function test_hencky_uniaxial_strain(model, inputs)
     props = initialize_props(model, inputs)
     λ_func = @piecewise_linear begin
-        0.0, 1.00
-        1.0, 4.00
+        0.0, 1.0
+        0.5, 0.5
+        1.0, 2.0
     end
     motion = UniaxialStrain(λ_func)
     history = simulate_material_point(cauchy_stress, model, inputs, motion, 1.0)
     ∇us = map(x -> x.kinematics, history)
     σs = map(x -> x.material_output, history)
-
+    λs = map(x -> x[1, 1] + 1.0, ∇us)
     κ, μ = props[2], props[3]
-    σs_an = map(∇us) do ∇u
-        F   = ∇u + one(∇u)
-        J   = det(F)
-        C   = tdot(F)
-        IC  = inv(C)
-        E   = 0.5 * log(C)
-        A   = κ * tr(E) * one(C) + 2μ * dev(E)
-        S   = IC ⋅ A
-        σ   = symmetric((1 / J) * F ⋅ S ⋅ transpose(F))
-        return σ
+
+    an = _hencky_principal.(κ, μ, λs, 1.0, 1.0)
+    @test all(_hencky_energies(model, props, ∇us) .≈ first.(an))
+    test_stress_eq(motion, σs, map(x -> x[2][1], an), map(x -> x[2][2], an); atol = 1e-8)
+
+    _test_hencky_derivatives(model, props, ∇us)
+end
+
+function test_hencky_biaxial_strain(model, inputs)
+    props = initialize_props(model, inputs)
+    κ, μ = props[2], props[3]
+    λ1_func = @piecewise_linear begin
+        0.0, 1.0
+        1.0, 1.3
     end
-    σ_xx_an = map(x -> x[1, 1], σs_an)
-    σ_yy_an = map(x -> x[2, 2], σs_an)
+    λ2_func = @piecewise_linear begin
+        0.0, 1.0
+        1.0, 0.8
+    end
+    # equal stretches give a repeated in-plane eigenvalue
+    for motion in (BiaxialStrain(λ1_func, λ2_func), BiaxialStrain(λ1_func, λ1_func))
+        history = simulate_material_point(cauchy_stress, model, inputs, motion, 1.0)
+        ∇us = map(x -> x.kinematics, history)
+        σs = map(x -> x.material_output, history)
 
-    test_stress_eq(motion, σs, σ_xx_an, σ_yy_an)
+        for (∇u, σ) in zip(∇us, σs)
+            ψ_an, σ_an = _hencky_principal(κ, μ, ∇u[1, 1] + 1, ∇u[2, 2] + 1, 1.0)
+            @test helmholtz_free_energy(model, props, zeros(0), zeros(0), 0.0, ∇u, 0.0) ≈ ψ_an
+            @test Vec{3}((σ[1, 1], σ[2, 2], σ[3, 3])) ≈ σ_an atol = 1e-8
+            @test norm(σ - diagm(SymmetricTensor{2, 3}, σ_an)) < 1e-8
+        end
 
-    # _test_ad_equal_analytic_for_hyper_material_tangent(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
-    # _test_ad_equal_analytic_for_hyper_material_tangent(
-    #     model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0;
-    #     atol = 1e-9, rtol=1e-9
-    # )
-    # _test_ad_equal_analytic_for_hyper_pk1_stress(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
+        _test_hencky_derivatives(model, props, ∇us)
+    end
+end
+
+# J = 1 with a repeated lateral stretch λ^(-1/2)
+function test_hencky_isochoric_uniaxial_stress(model, inputs)
+    props = initialize_props(model, inputs)
+    λ_func = @piecewise_linear begin
+        0.0, 1.0
+        1.0, 2.0
+    end
+    motion = IsochoricUniaxialStress(λ_func)
+    history = simulate_material_point(cauchy_stress, model, inputs, motion, 1.0)
+    ∇us = map(x -> x.kinematics, history)
+    σs = map(x -> x.material_output, history)
+    κ, μ = props[2], props[3]
+
+    for (∇u, σ) in zip(∇us, σs)
+        λ = ∇u[1, 1] + 1
+        ψ_an, σ_an = _hencky_principal(κ, μ, λ, 1 / sqrt(λ), 1 / sqrt(λ))
+        @test helmholtz_free_energy(model, props, zeros(0), zeros(0), 0.0, ∇u, 0.0) ≈ ψ_an
+        @test σ_an ≈ Vec{3}((2μ * log(λ), -μ * log(λ), -μ * log(λ)))
+        @test norm(σ - diagm(SymmetricTensor{2, 3}, σ_an)) < 1e-8
+    end
+
+    _test_hencky_derivatives(model, props, ∇us)
+end
+
+# σ₂₂ = σ₃₃ = 0 is linear in the logarithmic strains, so the lateral stretch is
+# exactly λ^(−ν) and σ₁₁ = E ln λ / J with J = λ^(1−2ν)
+function test_hencky_uniaxial_stress(model, inputs)
+    props = initialize_props(model, inputs)
+    λ_func = @piecewise_linear begin
+        0.0, 1.0
+        1.0, 2.0
+    end
+    motion = UniaxialStressDisplacementControl(λ_func)
+    history = simulate_material_point(cauchy_stress, model, inputs, motion, 1.0)
+    ∇us = map(x -> x.kinematics, history)
+    σs = map(x -> x.material_output, history)
+    λs = map(x -> x[1, 1] + 1.0, ∇us)
+    κ, μ = props[2], props[3]
+
+    E = 9κ * μ / (3κ + μ)
+    ν = (3κ - 2μ) / (2 * (3κ + μ))
+    @test all(map(x -> x[2, 2] + 1.0, ∇us) .≈ λs.^(-ν))
+    test_stress_eq(motion, σs, E * log.(λs) ./ λs.^(1 - 2ν), zero(λs); atol = 1e-7)
+
+    _test_hencky_derivatives(model, props, ∇us)
 end
 
 function test_hencky()
@@ -279,7 +389,11 @@ function test_hencky()
     )
     model = Hyperelastic(Hencky())
     test_hencky_simple_shear(model, inputs)
+    test_hencky_pure_shear_strain(model, inputs)
     test_hencky_uniaxial_strain(model, inputs)
+    test_hencky_biaxial_strain(model, inputs)
+    test_hencky_isochoric_uniaxial_stress(model, inputs)
+    test_hencky_uniaxial_stress(model, inputs)
 end
 
 #########################################################
