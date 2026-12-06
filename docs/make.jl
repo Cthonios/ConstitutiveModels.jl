@@ -32,6 +32,7 @@ makedocs(;
             ],
             "Hyperelasticity" => [
                 "modules/hyperelasticity/hyperelasticity.md",
+                "modules/hyperelasticity/arruda_boyce.md",
                 "modules/hyperelasticity/gent.md",
                 "modules/hyperelasticity/hencky.md",
                 "modules/hyperelasticity/linear_elastic.md",
