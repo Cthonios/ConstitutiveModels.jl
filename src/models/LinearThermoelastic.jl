@@ -1,3 +1,14 @@
+"""
+$(TYPEDEF)
+
+Small-strain thermoelasticity composed of linear elasticity, a heat capacity,
+Fourier's law and linear thermal expansion,
+
+``\\psi = \\frac{1}{2}\\Lambda\\,tr\\left(\\mathbf{\\varepsilon}\\right)^2 + \\mu\\mathbf{\\varepsilon}:\\mathbf{\\varepsilon}
+       - \\frac{c}{2\\theta_0}\\left(\\theta - \\theta_0\\right)^2 + \\left(\\theta - \\theta_0\\right)\\mathbf{M}:\\mathbf{\\varepsilon}``
+
+Properties: `["density", heat capacity props..., heat conduction props..., thermal expansion props..., elastic props...]`.
+"""
 struct LinearThermoelastic{
     E <: LinearElasticity,
     C <: SimpleHeatCapacity,
@@ -10,6 +21,11 @@ struct LinearThermoelastic{
     thermal_expansion_model::T
 end
 
+"""
+$(TYPEDSIGNATURES)
+
+Isotropic conduction and expansion by default.
+"""
 function LinearThermoelastic(
     ;
     elasticity_symmetry = nothing,
@@ -24,80 +40,80 @@ function LinearThermoelastic(
     )
 end
 
-function initialize_props(::LinearThermoelastic, inputs::Dict{String})
-    # elastic_props = ElasticConstants(inputs)
-    # α = inputs["coefficient of thermal expansion"]
-    # θ_0 = inputs["reference temperature"]
-    # c = inputs["specific heat capacity"]
-    # k = inputs["thermal conductivity"]
-    # β = -3. * elastic_props.κ * α
-    # return [
-    #     inputs["density"],
-    #     elastic_props.λ, elastic_props.μ,
-    #     β, θ_0, c, k
-    # ]
+# props layout: [ρ, heat capacity..., heat flux..., thermal expansion..., elasticity...]
+@inline _heat_capacity_start(::LinearThermoelastic) = 2
+@inline _heat_flux_start(model::LinearThermoelastic) =
+    _heat_capacity_start(model) + num_properties(model.heat_capacity_model)
+@inline _thermal_expansion_start(model::LinearThermoelastic) =
+    _heat_flux_start(model) + num_properties(model.heat_flux_model)
+@inline _elastic_start(model::LinearThermoelastic) =
+    _thermal_expansion_start(model) + num_properties(model.thermal_expansion_model)
+
+function initialize_props(model::LinearThermoelastic, inputs::Dict{String})
     return [
         get_real_property(inputs, "density"),
         initialize_props(model.heat_capacity_model, inputs)...,
         initialize_props(model.heat_flux_model, inputs)...,
-        initialize_props(model.thermal_expansion, inputs)...,
-        initialize_props(model.elastic_model, inputs)...,
+        initialize_props(model.thermal_expansion_model, inputs)...,
+        initialize_props(model.elastic_model, inputs)...
     ]
 end
 
-num_properties(::LinearThermoelastic) = 1 +
-    num_properties(model.elastic_model) +
+num_properties(model::LinearThermoelastic) = 1 +
     num_properties(model.heat_capacity_model) +
     num_properties(model.heat_flux_model) +
-    num_prony_terms(model.thermal_expansion_model)
+    num_properties(model.thermal_expansion_model) +
+    num_properties(model.elastic_model)
 num_state_variables(::LinearThermoelastic) = 0
 
-function property_names(c::LinearThermoelastic)
+function property_names(model::LinearThermoelastic)
     return [
         "density",
-        property_names(c.heat_capacity_model)...,
-        property_names(c.heat_flux_model)...,
-        property_names(c.thermal_expansion)...,
-        property_names(c.elastic_model)...
+        property_names(model.heat_capacity_model)...,
+        property_names(model.heat_flux_model)...,
+        property_names(model.thermal_expansion_model)...,
+        property_names(model.elastic_model)...
     ]
 end
 
 function dissipation(
-    ::LinearThermoelastic,
+    model::LinearThermoelastic,
     props, Z_old, Z_new, Δt, ε, θ, ∇θ
 )
-    props = module_props(model.heat_flux_model, props, 7)
-    return dissipation(model.heat_flux_model, props, ε, θ, ∇θ)
+    props_k = module_props(model.heat_flux_model, props, _heat_flux_start(model))
+    return dissipation(model.heat_flux_model, props_k, ε, θ, ∇θ)
 end
 
 function heat_capacity(
     model::LinearThermoelastic,
     props, Z_old, Z_new, Δt, ε, θ, ∇θ
 )
-
+    return heat_capacity(model, props, Z_old, Z_new, Δt, ε, θ)
 end
 
 function heat_flux(
     model::LinearThermoelastic,
     props, Z_old, Z_new, Δt, ε, θ, ∇θ
 )
-    props_k = module_props(model.heat_flux_model, props, 7)
+    props_k = module_props(model.heat_flux_model, props, _heat_flux_start(model))
     return heat_flux(model.heat_flux_model, props_k, ε, θ, ∇θ)
 end
 
+# ψ = ψ_elastic(ε) + ψ_heat(θ) + (θ − θ₀) M:ε
 function helmholtz_free_energy(
     model::LinearThermoelastic,
     props, Z_old, Z_new, Δt, ε, θ
 )
-    _, λ, μ, β, θ_0, c, _ = props
-    props_m = SVector{2, typeof(λ)}(λ, μ)
+    props_c = module_props(model.heat_capacity_model, props, _heat_capacity_start(model))
+    props_t = module_props(model.thermal_expansion_model, props, _thermal_expansion_start(model))
+    props_m = module_props(model.elastic_model, props, _elastic_start(model))
     ψ_m = helmholtz_free_energy(model.elastic_model, props_m, ε, θ)
-    ψ_t = -(c / (2. * θ_0)) * (θ - θ_0)^2
-    ψ_mixed = β * (θ - θ_0) * tr(ε)
-    return ψ_m + ψ_t + ψ_mixed
+    ψ_c = helmholtz_free_energy(model.heat_capacity_model, props_c, ε, θ)
+    ψ_t = helmholtz_free_energy(model.thermal_expansion_model, props_t, ε, θ)
+    return ψ_m + ψ_c + ψ_t
 end
 
 function p_wave_modulus(model::LinearThermoelastic, props)
-    props = module_props(model.elastic_model, props, 2)
-    return p_wave_modulus(model.elastic_model, props)
+    props_m = module_props(model.elastic_model, props, _elastic_start(model))
+    return p_wave_modulus(model.elastic_model, props_m)
 end

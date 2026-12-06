@@ -109,6 +109,8 @@ end
     include("models/TestFiniteDefJ2Plasticity.jl")
     include("models/TestLinearElastic.jl")
     include("models/TestLinearElastoplastic.jl")
+    include("models/TestLinearThermoelastic.jl")
+    include("models/TestThermal.jl")
 end
 
 @testset "Aqua" begin
