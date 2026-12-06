@@ -9,7 +9,7 @@
 #   C̄ = J⁻²/³ C  (isochoric right Cauchy-Green tensor)
 #
 # PK1 stress: analytical.
-# Material tangent: AD fallback via the default CommonMethods dispatch.
+# Material tangent: analytical.
 #
 # Properties layout (NP = 4): [κ, μ, Float64(m), Float64(n)]
 # m and n are stored as Float64 in props but always used as Int inside functions.
@@ -88,6 +88,49 @@ function pk1_stress(::SethHill, props, ∇u, θ)
     return P_vol + P_dev
 end
 
-# material_tangent falls through to the AD default in CommonMethods.jl
+# Lagrangian moduli ℂ = 2∂S/∂C, pushed forward with _convect_tangent.
+# With C̄ = J^(-2/3) C, G = ∂W_dev/∂C̄, h = G:C̄ and p = J ∂W_vol/∂J,
+#   S     = (p − ⅔h) C⁻¹ + 2J^(-2/3) G
+#   ℂ_vol = J p' C⁻¹⊗C⁻¹ − 2p C⁻¹⊙C⁻¹
+#   ℂ_dev = 4J^(-2/3) 𝔾⊡𝔻 − (4/3) J^(-2/3) G⊗C⁻¹ − (4/3) C⁻¹⊗(∂h/∂C̄ ⊡ 𝔻) + (4/3) h C⁻¹⊙C⁻¹
+# where 𝔾 = ∂G/∂C̄ and 𝔻 = ∂C̄/∂C = J^(-2/3)(𝕀 − ⅓ C⊗C⁻¹).
+"""
+$(TYPEDSIGNATURES)
+"""
+function material_tangent(::SethHill, props, ∇u, θ)
+    κ, μ = props[1], props[2]
+    m, n = Int(props[3]), Int(props[4])
+
+    F    = ∇u + one(∇u)
+    J    = det(F)
+    C    = tdot(F)
+    IC   = inv(C)
+    Jm23 = J^(-2/3)
+    Cbar = symmetric(Jm23 * C)
+
+    # volumetric
+    Jm  = J^m
+    p   = κ / (2m) * (Jm^2 - Jm - 1 / Jm^2 + 1 / Jm)
+    Jdp = κ / 2 * (2Jm^2 - Jm + 2 / Jm^2 - 1 / Jm)
+
+    # deviatoric
+    Ca, Cb, Cc, Cd = pow(Cbar, 2n - 1), pow(Cbar, -2n - 1), pow(Cbar, n - 1), pow(Cbar, -n - 1)
+    G  = μ / (2n) * (Ca - Cb - Cc + Cd)
+    h  = G ⊡ Cbar
+    dh = μ * (Ca + Cb) - (μ / 2) * (Cc + Cd)
+    𝔾  = μ / (2n) * (dpow(Cbar, 2n - 1) - dpow(Cbar, -2n - 1) - dpow(Cbar, n - 1) + dpow(Cbar, -n - 1))
+
+    S = (p - 2h / 3) * IC + 2Jm23 * G
+
+    ICxIC  = IC ⊗ IC
+    ICodIC = 0.5 * (otimesu(IC, IC) + otimesl(IC, IC))
+    𝔾𝔻     = Jm23 * (𝔾 - ((𝔾 ⊡ C) ⊗ IC) / 3)
+    dh𝔻    = Jm23 * (dh - ((dh ⊡ C) / 3) * IC)
+
+    ℂ = Jdp * ICxIC - 2p * ICodIC +
+        4Jm23 * 𝔾𝔻 - (4 / 3) * Jm23 * (G ⊗ IC) - (4 / 3) * (IC ⊗ dh𝔻) + (4 / 3) * h * ICodIC
+
+    return _convect_tangent(ℂ, S, F)
+end
 
 p_wave_modulus(::SethHill, props) = props[1] + 4 * props[2] / 3

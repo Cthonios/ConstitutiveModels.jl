@@ -865,8 +865,12 @@ function test_seth_hill_simple_shear(model, inputs)
     ∇us = map(x -> x.kinematics, history)
     σs = map(x -> x.material_output, history)
 
-    # _test_ad_equal_analytic_for_hyper_material_tangent(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
     _test_ad_equal_analytic_for_hyper_pk1_stress(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
+
+    # AD of pk1_stress goes through the eigen-decomposition, so it is only valid
+    # away from C = I at γ = 0; finite differences cover every point
+    _test_ad_equal_analytic_for_hyper_material_tangent(model, props, zeros(0), zeros(0), 0.0, ∇us[2:end], 0.0)
+    _test_fd_equal_analytic_for_hyper(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
 end
 
 function test_seth_hill_uniaxial_strain(model, inputs)
@@ -908,8 +912,8 @@ function test_seth_hill_uniaxial_strain(model, inputs)
     ψs = helmholtz_free_energy.((model,), (props,), (zeros(0),), (zeros(0),), (0.0,), ∇us, (0.0,))
     @test all(ψs_an .≈ ψs)
 
-    # _test_ad_equal_analytic_for_hyper(model, props, Δt, ∇us, θ, Z_old, Z_new)
-    # _test_ad_equal_analytic_for_hyper_pk1_stress(model, props, Δt, ∇us, θ, Z_old, Z_new)
+    # C has a repeated lateral eigenvalue throughout, so only finite differences apply
+    _test_fd_equal_analytic_for_hyper(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
 end
 
 function test_seth_hill()
@@ -1019,8 +1023,69 @@ function test_hyperelastic_property_names()
     end
 end
 
+#########################################################
+# p-wave moduli
+#########################################################
+# Every module shares E and ν (MooneyRivlin with 2(C1 + C2) = μ), so each should
+# give M = E(1 − ν)/((1 + ν)(1 − 2ν)), which must also match the small-strain
+# stiffness A₁₁₁₁ = ∂P₁₁/∂F₁₁ at F = I.
+struct _NoPWaveModulus <: CM.AbstractHyperelasticity end
+
+const _p_wave_E, _p_wave_ν = 1.0, 0.3
+const _p_wave_μ = _p_wave_E / (2 * (1 + _p_wave_ν))
+const _p_wave_inputs = Dict(
+    "density"         => 1.0,
+    "Young's modulus" => _p_wave_E,
+    "Poisson's ratio" => _p_wave_ν,
+    "n"               => 25.0,
+    "Jm"              => 13.0,
+    "C1"              => 0.15,
+    "C2"              => _p_wave_μ / 2 - 0.15,
+    "m"               => 2.0
+)
+
+# Known disagreements:
+#   MooneyRivlin  uses (4/3)(C1 + C2), but its shear modulus is 2(C1 + C2)
+#   ArrudaBoyce   returns κ + 4μ/3, but the model's initial shear modulus is
+#                 μ(1 + 3/(5n) + ...), so it is stiffer than its p_wave_modulus
+#   SethHill      returns κ + 4μ/3, but its deviatoric energy has shear modulus 2μ
+const _p_wave_formula_wrong = (MooneyRivlin,)
+const _p_wave_model_stiffer = (ArrudaBoyce, MooneyRivlin, SethHill)
+
+function _fd_A1111_at_reference(mod, props; h = 1e-6)
+    e11 = Tensor{2, 3, Float64, 9}((1., 0., 0., 0., 0., 0., 0., 0., 0.))
+    return (pk1_stress(mod, props, h * e11, 0.0)[1, 1] - pk1_stress(mod, props, -h * e11, 0.0)[1, 1]) / (2h)
+end
+
+function test_hyperelastic_p_wave_moduli()
+    M_expected = _p_wave_E * (1 - _p_wave_ν) / ((1 + _p_wave_ν) * (1 - 2_p_wave_ν))
+    for (mod, _) in _expected_property_names
+        @testset "$(nameof(typeof(mod)))" begin
+            props = initialize_props(mod, _p_wave_inputs)
+            M = p_wave_modulus(mod, props)
+            @test M isa Float64
+            @test M > 0
+            if mod isa Union{_p_wave_formula_wrong...}
+                @test_broken M ≈ M_expected
+            else
+                @test M ≈ M_expected
+            end
+            if mod isa Union{_p_wave_model_stiffer...}
+                @test_broken isapprox(M, _fd_A1111_at_reference(mod, props); rtol = 1e-8)
+            else
+                @test isapprox(M, _fd_A1111_at_reference(mod, props); rtol = 1e-8)
+            end
+
+            model = Hyperelastic(mod)
+            @test p_wave_modulus(model, initialize_props(model, _p_wave_inputs)) == M
+        end
+    end
+    @test_throws CM.UnImplementedMethodError p_wave_modulus(_NoPWaveModulus(), [1.0])
+end
+
 function test_hyperelastic_models()
     @testset "Property names" test_hyperelastic_property_names()
+    @testset "p-wave moduli" test_hyperelastic_p_wave_moduli()
     test_arruda_boyce()
     test_gent()
     test_hencky()
