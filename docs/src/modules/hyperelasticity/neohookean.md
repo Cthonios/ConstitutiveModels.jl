@@ -143,11 +143,15 @@ neohookean_uniaxial_strain()
 
 ## Uniaxial Stress
 ### Analytic solution
-``\mathbf{\sigma}_{11} = \frac{1}{2}\kappa\left(\lambda - \frac{1}{\lambda}\right) + \frac{2}{3}\mu\left(\lambda^2 - 1\right)\lambda^{-5/3}``
+With ``\mathbf{F} = \text{diag}\left(\lambda, \lambda_t, \lambda_t\right)`` and ``J = \lambda\lambda_t^2``, the lateral stretch ``\lambda_t`` is the root of
 
-``\mathbf{\sigma}_{22} = \frac{1}{2}\kappa\left(\lambda - \frac{1}{\lambda}\right) - \frac{1}{3}\mu\left(\lambda^2 - 1\right)\lambda^{-5/3}``
+``\mathbf{\sigma}_{22} = \frac{1}{2}\kappa\left(J - \frac{1}{J}\right) - \frac{1}{3}\mu J^{-5/3}\left(\lambda^2 - \lambda_t^2\right) = 0``
 
-``\mathbf{\sigma}_{33} = \mathbf{\sigma_{22}}``
+which has no closed form for a compressible model and is found with a scalar root solve. The axial stress is then
+
+``\mathbf{\sigma}_{11} = \mu J^{-5/3}\left(\lambda^2 - \lambda_t^2\right)``
+
+``\mathbf{\sigma}_{22} = \mathbf{\sigma}_{33} = 0``
 
 All other components are zero.
 
@@ -156,6 +160,14 @@ Here is a comparison of an analytic solution to the uniaxial stress boundary val
 ```@example
 using ConstitutiveModels
 using Plots
+
+function bisect(f, a, b)
+    for _ in 1:100
+        c = 0.5 * (a + b)
+        sign(f(c)) == sign(f(a)) ? (a = c) : (b = c)
+    end
+    return 0.5 * (a + b)
+end
 
 function neohookean_uniaxial_stress()
     inputs = Dict(
@@ -176,12 +188,17 @@ function neohookean_uniaxial_stress()
 
     κ, μ = props[2], props[3]
 
-    σ_11s_an = 0.5 * κ * (λs .- 1 ./ λs) + 
-               (2. / 3.) * μ * (λs.^2 .- 1.) .* λs .^ (-5. / 3.) 
-    σ_22s_an = 0.5 * κ * (λs .- 1 ./ λs) -
-               (1. / 3.) * μ * (λs.^2 .- 1.) .* λs .^ (-5. / 3.) 
+    σ_22(λ, λt) = begin
+        J = λ * λt^2
+        0.5 * κ * (J - 1 / J) - (μ / 3) * J^(-5. / 3.) * (λ^2 - λt^2)
+    end
+    λts = map(λ -> bisect(λt -> σ_22(λ, λt), 1e-3, 10.), λs)
+    Js = λs .* λts.^2
 
-    plot(motion, ∇us, σs, Zs)#, σ_11s_an, σ_22s_an)
+    σ_11s_an = μ * Js.^(-5. / 3.) .* (λs.^2 .- λts.^2)
+    σ_22s_an = zeros(length(λs))
+
+    plot(motion, ∇us, σs, Zs, σ_11s_an, σ_22s_an)
 end
 neohookean_uniaxial_stress()
 ```

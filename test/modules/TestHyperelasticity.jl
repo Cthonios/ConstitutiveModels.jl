@@ -375,7 +375,7 @@ function test_mooney_rivlin_uniaxial_strain(model, inputs)
     test_stress_eq(motion, σs, σ_xx_an, σ_yy_an)
 
     # check AD vs analytic tangent and PK1 stress
-    # _test_ad_equal_analytic_for_hyper_material_tangent(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
+    _test_ad_equal_analytic_for_hyper_material_tangent(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
     _test_ad_equal_analytic_for_hyper_pk1_stress(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
 end
 
