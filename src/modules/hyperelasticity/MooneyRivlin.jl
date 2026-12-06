@@ -81,58 +81,58 @@ function pk1_stress(::MooneyRivlin, props, ∇u, θ)
 end
 
 
-# TODO fix this, failing on the I2 term
-# things are passing when we set C2 = 0 since
-# that's simply NeoHookean
-# """
-# $(TYPEDSIGNATURES)
-# """
-# function material_tangent(
-#     ::MooneyRivlin,
-#     props, Δt,
-#     ∇u, θ, Z_old, Z_new
-# )
-#     κ, C1, C2 = props
+# Analytical material tangent ∂P/∂F.
+#
+# Lagrangian moduli ℂ = 2 ∂S/∂C, pushed forward via _convect_tangent.
+#
+# PK2 stress:
+#   S = ½κ(J²−1)C⁻¹ + 2C₁J⁻²/³(I − I₁/3 C⁻¹)
+#     + 2C₂J⁻⁴/³(I₁I − C − (2/3)I₂C⁻¹)
+#
+# Volumetric:  ℂ_vol = κ [ J²(C⁻¹⊗C⁻¹) − (J²−1)(C⁻¹⊙C⁻¹) ]
+# I₁ term:     ℂ_1   = (4C₁J⁻²/³/3) [ I₁(C⁻¹⊗C⁻¹/3 + C⁻¹⊙C⁻¹) − I⊗C⁻¹ − C⁻¹⊗I ]
+# I₂ term:     ℂ_2   = 4C₂J⁻⁴/³ [ I⊗I − 𝕀 − (2/3)I₁(I⊗C⁻¹ + C⁻¹⊗I)
+#                                 + (2/3)(C⊗C⁻¹ + C⁻¹⊗C)
+#                                 + (2/3)I₂(2/3 C⁻¹⊗C⁻¹ + C⁻¹⊙C⁻¹) ]
+# where 𝕀 = I⊙I and (A⊙B)_{ijkl} = ½(A_{ik}B_{jl} + A_{il}B_{jk})
+"""
+$(TYPEDSIGNATURES)
+"""
+function material_tangent(::MooneyRivlin, props, ∇u, θ)
+    κ, C1, C2 = props[1], props[2], props[3]
+    F    = ∇u + one(∇u)
+    J    = det(F)
+    J2   = J * J
+    C    = tdot(F)
+    IC   = inv(C)
+    I    = one(IC)
+    I1   = tr(C)
+    I2   = 0.5 * (I1 * I1 - tr(C ⋅ C))
+    Jm23 = cbrt(J)^(-2)
+    Jm43 = Jm23 * Jm23
 
-#     # Kinematics
-#     F    = ∇u + one(∇u)
-#     J    = det(F)
-#     J2   = J * J
-#     C    = tdot(F)
-#     IC   = inv(C)
-#     I    = one(IC)
-#     trC  = tr(C)
-#     I2   = 0.5 * (trC^2 - tr(C ⋅ C))
-#     Jm13 = 1 / cbrt(J)
-#     Jm23 = Jm13^2
-#     Jm43 = Jm23^2
+    S = (0.5κ * (J2 - 1.0)) * IC +
+        2.0C1 * Jm23 * (I - (I1 / 3.0) * IC) +
+        2.0C2 * Jm43 * (I1 * I - C - (2.0 / 3.0) * I2 * IC)
 
-#     # Pk2 stress
-#     S = (0.5κ * (J2 - 1.0)) * IC + 
-#         2C1 * Jm23 * (one(IC) - (trC / 3.0) * IC) + 
-#         2C2 * Jm43 * (trC * I - C - (2.0 / 3.0) * I2 * IC)
+    ICxIC  = IC ⊗ IC
+    ICodIC = 0.5 * (otimesu(IC, IC) + otimesl(IC, IC))
+    IodI   = 0.5 * (otimesu(I, I) + otimesl(I, I))
+    IxIC   = I ⊗ IC + IC ⊗ I
+    CxIC   = C ⊗ IC + IC ⊗ C
 
-#     # Lagrangian moduli  ℂ = 2 ∂S/∂C
-#     ICxIC  = otimes(IC, IC)                          # C⁻¹ ⊗ C⁻¹
-#     ICodIC = 0.5 * (otimesu(IC, IC) + otimesl(IC, IC))  # C⁻¹ ⊙ C⁻¹
-#     ℂ_vol  = κ * (J2 * ICxIC - (J2 - 1.0) * ICodIC)
+    ℂ_vol = κ * (J2 * ICxIC - (J2 - 1.0) * ICodIC)
+    ℂ_1   = (4.0C1 * Jm23 / 3.0) * (I1 * (ICxIC / 3.0 + ICodIC) - IxIC)
+    ℂ_2   = 4.0C2 * Jm43 * (
+        I ⊗ I - IodI -
+        (2.0 / 3.0) * I1 * IxIC +
+        (2.0 / 3.0) * CxIC +
+        (2.0 / 3.0) * I2 * ((2.0 / 3.0) * ICxIC + ICodIC)
+    )
 
-#     coeff1  = 4C1 * Jm23 / 3.0
-#     coeff2 = 2C2 * Jm43
-#     ℂ_dev  = coeff1 * (
-#         trC * (ICxIC / 3.0 + ICodIC) - 
-#         IC ⊗ I - 
-#         I ⊗ IC
-#     ) + coeff2 * (
-#         trC * (ICxIC / 3.0 + ICodIC) -
-#         ICodIC -
-#         IC ⊗ C -
-#         C ⊗ IC
-#     )
+    ℂ = ℂ_vol + ℂ_1 + ℂ_2
 
-#     ℂ = ℂ_vol + ℂ_dev
-
-#     return _convect_tangent(ℂ, S, F)
-# end
+    return _convect_tangent(ℂ, S, F)
+end
 
 p_wave_modulus(::MooneyRivlin, props) = props[1] + 4 * (props[2] + props[3]) / 3
