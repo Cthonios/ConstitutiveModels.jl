@@ -23,53 +23,102 @@ end
 #########################################################
 # ArrudaBoyce
 #########################################################
-# function test_arruda_boyce_uniaxial_strain(model, inputs)
-#     motion = UniaxialStrain()
-#     props = initialize_props(model, inputs)
-#     λ_func = @piecewise_linear begin
-#         0.0, 0.25
-#         1.0, 4.00
-#     end
-#     θ_func = t -> 0.0
-#     history = simulate_material_point(
-#         cauchy_stress, model, inputs, motion,
-#         (λ_func,), θ_func, 1.0
-#     )
-#     ∇us = map(x -> x.kinematics, history)
-#     σs = map(x -> x.material_output, history)
+# ψ_dev(Ī₁) in closed form; ψ₁ = ∂ψ_dev/∂Ī₁ gives an effective modulus μ_e = 2ψ₁
+function _arruda_boyce_ψ_dev(props, I_1_bar)
+    μ, sqrt_n = props[3], props[4]
+    λc = sqrt(I_1_bar / 3)
+    β = CM.inverse_langevin_approximation(λc / sqrt_n, CM.TreloarApproximation())
+    return μ * sqrt_n * (β * λc - sqrt_n * log(sinh(β) / β))
+end
 
-#     κ, C1, C2 = props[2], props[3], props[4]
+_arruda_boyce_μ_e(props, I_1_bar) = 2 * Tensors.gradient(x -> _arruda_boyce_ψ_dev(props, x), I_1_bar)
 
-#     # # analytical Helmholtz free energy
-#     # J = λs
-#     # J_m_13 = 1.0 ./ cbrt.(J)
-#     # J_m_23 = J_m_13 .* J_m_13
-#     # J_m_43 = J_m_23 .* J_m_23
-#     # I1 = λs.^2 .+ 2
-#     # I2 = 0.5 * (I1.^2 .- λs.^4 .- 2.)
-#     # I1_bar = J_m_23 .* I1
-#     # I2_bar = J_m_23 .* J_m_23 .* 0.5 .* (I1.^2 .- (λs.^4 .+ 2))
-#     # ψs_an = 0.5 * κ * (0.5 * (J.^2 .- 1) .- log.(J)) .+ C1 .* (I1_bar .- 3) .+ C2 .* (I2_bar .- 3)
-    
-#     # ψs = helmholtz_free_energy.((model,), (props,), (Δt,), ∇us, (θ,), (Z_old,), (Z_new,))
-#     # @test all(ψs_an .≈ ψs)
+function test_arruda_boyce_pure_shear_strain(model, inputs)
+    props = initialize_props(model, inputs)
+    λ_func = @piecewise_linear begin
+        0.0, 1.00
+        1.0, 1.25
+    end
+    motion = PureShearStrain(λ_func)
+    history = simulate_material_point(cauchy_stress, model, inputs, motion, 1.0)
+    ∇us = map(x -> x.kinematics, history)
+    σs = map(x -> x.material_output, history)
+    λs = map(x -> λ_func(x.time), history)
 
-#     # # TODO
-#     # # analytical Cauchy stress components (compressible uniaxial)
-#     # σ_xx_an = 0.5 * κ .* (λs .- 1. ./ λs) +
-#     #       (2/3) * 2C1 .* (λs.^2 .- 1.) .* λs.^(-5/3) +
-#     #       (4/3) * C2 .* (λs.^2 .- 1.) .* λs.^(-7/3)
+    I_1_bars = λs.^2 .+ λs.^(-2) .+ 1
+    μs = _arruda_boyce_μ_e.((props,), I_1_bars)
 
-#     # σ_yy_an = 0.5 * κ .* (λs .- 1. ./ λs) -
-#     #       (1/3) * 2C1 .* (λs.^2 .- 1.) .* λs.^(-5/3) -
-#     #       (2/3) * C2 .* (λs.^2 .- 1.) .* λs.^(-7/3)
+    ψs_an = _arruda_boyce_ψ_dev.((props,), I_1_bars)
+    ψs = helmholtz_free_energy.((model,), (props,), (zeros(0),), (zeros(0),), (0.0,), ∇us, (0.0,))
+    @test all(ψs_an .≈ ψs)
 
-#     # test_stress_eq(motion, σs, σ_xx_an, σ_yy_an)
+    σ_xx_an = (μs / 3) .* (0.5 * (λs.^2 .+ λs.^(-2)) .- 1)
+    σ_yy_an = σ_xx_an
+    σ_zz_an = (μs / 3) .* (2 .- λs.^2 .- λs.^(-2))
+    σ_xy_an = (μs / 2) .* (λs.^2 .- λs.^(-2))
+    test_stress_eq(motion, σs, σ_xx_an, σ_yy_an, σ_zz_an, σ_xy_an)
 
-#     # check AD vs analytic tangent and PK1 stress
-#     # _test_ad_equal_analytic_for_hyper_material_tangent(model, props, Δt, ∇us, θ, Z_old, Z_new)
-#     _test_ad_equal_analytic_for_hyper_pk1_stress(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
-# end
+    _test_ad_equal_analytic_for_hyper_material_tangent(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
+    _test_ad_equal_analytic_for_hyper_pk1_stress(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
+end
+
+function test_arruda_boyce_simple_shear(model, inputs)
+    props = initialize_props(model, inputs)
+    γ_func = @piecewise_linear begin
+        0.0, 0.00
+        1.0, 1.00
+    end
+    motion = SimpleShear(γ_func)
+    history = simulate_material_point(cauchy_stress, model, inputs, motion, 1.0)
+    ∇us = map(x -> x.kinematics, history)
+    σs = map(x -> x.material_output, history)
+    γs = map(x -> x[1, 2], ∇us)
+
+    I_1_bars = 3 .+ γs.^2
+    μs = _arruda_boyce_μ_e.((props,), I_1_bars)
+
+    ψs_an = _arruda_boyce_ψ_dev.((props,), I_1_bars)
+    ψs = helmholtz_free_energy.((model,), (props,), (zeros(0),), (zeros(0),), (0.0,), ∇us, (0.0,))
+    @test all(ψs_an .≈ ψs)
+
+    σ_xx_an = (2. / 3.) * μs .* γs.^2
+    σ_yy_an = -(1. / 3.) * μs .* γs.^2
+    σ_xy_an = μs .* γs
+    test_stress_eq(motion, σs, σ_xx_an, σ_yy_an, σ_xy_an)
+
+    _test_ad_equal_analytic_for_hyper_material_tangent(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
+    _test_ad_equal_analytic_for_hyper_pk1_stress(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
+end
+
+function test_arruda_boyce_uniaxial_strain(model, inputs)
+    props = initialize_props(model, inputs)
+    λ_func = @piecewise_linear begin
+        0.0, 0.25
+        1.0, 4.00
+    end
+    motion = UniaxialStrain(λ_func)
+    history = simulate_material_point(cauchy_stress, model, inputs, motion, 1.0)
+    ∇us = map(x -> x.kinematics, history)
+    σs = map(x -> x.material_output, history)
+    λs = map(x -> x[1, 1] + 1.0, ∇us)
+    κ = props[2]
+
+    I_1_bars = λs.^(-2. / 3.) .* (λs.^2 .+ 2)
+    μs = _arruda_boyce_μ_e.((props,), I_1_bars)
+
+    ψs_an = 0.5 * κ * (0.5 * (λs .* λs .- 1) .- log.(λs)) .+ _arruda_boyce_ψ_dev.((props,), I_1_bars)
+    ψs = helmholtz_free_energy.((model,), (props,), (zeros(0),), (zeros(0),), (0.0,), ∇us, (0.0,))
+    @test all(ψs_an .≈ ψs)
+
+    σ_xx_an = 0.5 * κ .* (λs .- 1. ./ λs) +
+              (2. / 3.) * μs .* (λs.^2 .- 1.) .* λs .^ (-5. / 3.)
+    σ_yy_an = 0.5 * κ .* (λs .- 1. ./ λs) -
+              (1. / 3.) * μs .* (λs.^2 .- 1.) .* λs .^ (-5. / 3.)
+    test_stress_eq(motion, σs, σ_xx_an, σ_yy_an)
+
+    _test_ad_equal_analytic_for_hyper_material_tangent(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
+    _test_ad_equal_analytic_for_hyper_pk1_stress(model, props, zeros(0), zeros(0), 0.0, ∇us, 0.0)
+end
 
 function test_arruda_boyce()
     inputs = Dict(
@@ -79,8 +128,9 @@ function test_arruda_boyce()
         "n"               => 25.0
     )
     model = Hyperelastic(ArrudaBoyce())
-    # test_mooney_rivlin_simple_shear(model, inputs)
-    # test_arruda_boyce_uniaxial_strain(model, inputs)
+    test_arruda_boyce_pure_shear_strain(model, inputs)
+    test_arruda_boyce_simple_shear(model, inputs)
+    test_arruda_boyce_uniaxial_strain(model, inputs)
 end
 
 #########################################################
