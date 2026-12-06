@@ -455,6 +455,90 @@ function test_linear_elastic_uniaxial_stress(model, inputs)
     test_strain_eq(motion, εs, ε_xx_an, ε_yy_an)
 end
 
+const _∇u_linear_elastic = 1e-3 * Tensor{2, 3, Float64, 9}((0.2, -0.1, 0.3, 0.05, 0.4, -0.2, 0.1, 0.15, -0.3))
+
+# ψ = ½ σ:ε (Clapeyron), σ = ∂ψ/∂ε, and only the symmetric part of ∇u contributes
+function test_linear_elastic_energy(model, inputs)
+    mod = model.model
+    props = initialize_props(model, inputs)
+    mod_props = initialize_props(mod, inputs)
+    ∇u = _∇u_linear_elastic
+    ε = symmetric(∇u)
+    W = skew(∇u)
+
+    ψ = helmholtz_free_energy(mod, mod_props, ∇u, 0.0)
+    σ = cauchy_stress(mod, mod_props, ε, 0.0)
+    @test ψ ≈ helmholtz_free_energy(mod, mod_props, ε, 0.0)
+    @test ψ ≈ 0.5 * (σ ⊡ ε)
+    @test helmholtz_free_energy(mod, mod_props, ∇u - W, 0.0) ≈ ψ
+    @test helmholtz_free_energy(mod, mod_props, zero(∇u), 0.0) == 0.0
+    @test ψ ≈ helmholtz_free_energy(model, props, zeros(0), zeros(0), 0.0, ∇u, 0.0)
+
+    @test Tensors.gradient(e -> helmholtz_free_energy(mod, mod_props, e, 0.0), ε) ≈ σ
+    @test Tensors.gradient(z -> helmholtz_free_energy(mod, mod_props, z, 0.0), ∇u) ≈ σ
+end
+
+# P = J σ F⁻ᵀ, which agrees with σ to first order in ∇u
+function test_linear_elastic_pk1_stress(model, inputs)
+    mod = model.model
+    props = initialize_props(model, inputs)
+    mod_props = initialize_props(mod, inputs)
+    for ∇u in (_∇u_linear_elastic, 100 * _∇u_linear_elastic)
+        F = ∇u + one(∇u)
+        P = pk1_stress(mod, mod_props, ∇u, 0.0)
+        σ = cauchy_stress(mod, mod_props, ∇u, 0.0)
+        @test P ⋅ F' / det(F) ≈ σ
+        @test P ≈ pk1_stress(model, props, zeros(0), zeros(0), 0.0, ∇u, 0.0)
+    end
+    @test pk1_stress(mod, mod_props, zero(_∇u_linear_elastic), 0.0) == zero(_∇u_linear_elastic)
+
+    ∇u = _∇u_linear_elastic
+    P = pk1_stress(mod, mod_props, ∇u, 0.0)
+    σ = cauchy_stress(mod, mod_props, ∇u, 0.0)
+    @test norm(P - σ) < 10 * norm(∇u) * norm(σ)
+end
+
+# ℂ = λ I⊗I + 2μ 𝕀 = ∂σ/∂ε = ∂²ψ/∂ε², independent of the strain
+function test_linear_elastic_spatial_tangent(model, inputs)
+    mod = model.model
+    mod_props = initialize_props(mod, inputs)
+    λ, μ = mod_props[1], mod_props[2]
+    ∇u = _∇u_linear_elastic
+    ε = symmetric(∇u)
+    I = one(ε)
+
+    ℂ = spatial_tangent(mod, mod_props, ε, 0.0)
+    @test ℂ isa SymmetricTensor{4, 3}
+    @test ℂ ≈ λ * I ⊗ I + 2μ * one(SymmetricTensor{4, 3})
+    @test spatial_tangent(mod, mod_props, ∇u, 0.0) == ℂ
+    @test spatial_tangent(mod, mod_props, zero(ε), 0.0) == ℂ
+    @test ℂ ⊡ ε ≈ cauchy_stress(mod, mod_props, ε, 0.0)
+    @test Tensors.gradient(e -> cauchy_stress(mod, mod_props, e, 0.0), ε) ≈ ℂ
+    @test Tensors.hessian(e -> helmholtz_free_energy(mod, mod_props, e, 0.0), ε) ≈ ℂ
+end
+
+function test_linear_elastic_p_wave_modulus(model, inputs)
+    mod = model.model
+    props = initialize_props(model, inputs)
+    mod_props = initialize_props(mod, inputs)
+    E, ν = inputs["Young's modulus"], inputs["Poisson's ratio"]
+    M = p_wave_modulus(mod, mod_props)
+    @test M ≈ E * (1 - ν) / ((1 + ν) * (1 - 2ν))
+    @test M ≈ spatial_tangent(mod, mod_props, zero(SymmetricTensor{2, 3, Float64, 6}), 0.0)[1, 1, 1, 1]
+    @test p_wave_modulus(model, props) ≈ M
+end
+
+# Float32 in must give Float32 out; Float64 literals currently promote ψ, σ and P
+function test_linear_elastic_precision_is_preserved(model, inputs)
+    mod = model.model
+    props = Vector{Float32}(initialize_props(mod, inputs))
+    ∇u = Tensor{2, 3, Float32, 9}(Float32.(_∇u_linear_elastic.data))
+    @test_broken eltype(helmholtz_free_energy(mod, props, ∇u, 0.0f0)) === Float32
+    @test_broken eltype(cauchy_stress(mod, props, ∇u, 0.0f0)) === Float32
+    @test_broken eltype(pk1_stress(mod, props, ∇u, 0.0f0)) === Float32
+    @test eltype(spatial_tangent(mod, props, ∇u, 0.0f0)) === Float32
+end
+
 function test_linear_elastic()
     inputs = Dict(
         "density"         => 1e3,
@@ -465,6 +549,11 @@ function test_linear_elastic()
     test_linear_elastic_simple_shear(model, inputs)
     test_linear_elastic_uniaxial_strain(model, inputs)
     # test_linear_elastic_uniaxial_stress(model, inputs)
+    test_linear_elastic_energy(model, inputs)
+    test_linear_elastic_pk1_stress(model, inputs)
+    test_linear_elastic_spatial_tangent(model, inputs)
+    test_linear_elastic_p_wave_modulus(model, inputs)
+    test_linear_elastic_precision_is_preserved(model, inputs)
 end
 
 #########################################################
@@ -866,7 +955,72 @@ function test_seth_hill()
     test_seth_hill_uniaxial_strain(model, inputs_2_2)
 end
 
+#########################################################
+# property names
+#########################################################
+const _property_name_inputs = Dict(
+    "density"         => 1.0,
+    "Young's modulus" => 1.0,
+    "Poisson's ratio" => 0.3,
+    "n"               => 4.0,
+    "Jm"              => 13.0,
+    "C1"              => 0.15,
+    "C2"              => 0.05,
+    "m"               => 2.0
+)
+
+const _expected_property_names = [
+    (ArrudaBoyce(),          ["bulk modulus", "shear modulus", "n"]),
+    (Gent(),                 ["bulk modulus", "shear modulus", "Jm"]),
+    (Hencky(),               ["bulk modulus", "shear modulus"]),
+    (LinearElasticity(),     ["Lamé's first constant", "shear modulus"]),
+    (MooneyRivlin(),         ["bulk modulus", "C1", "C2"]),
+    (NeoHookean(),           ["bulk modulus", "shear modulus"]),
+    (SaintVenantKirchhoff(), ["Lamé's first constant", "shear modulus"]),
+    (SethHill(),             ["bulk modulus", "shear modulus", "m", "n"])
+]
+
+# value each name should describe, from the elastic constants or the raw inputs
+function _expected_property_value(name, inputs)
+    ec = CM.ElasticConstants(inputs)
+    name == "bulk modulus"          && return ec.κ
+    name == "shear modulus"         && return ec.μ
+    name == "Lamé's first constant" && return ec.λ
+    return inputs[name]
+end
+
+function test_hyperelastic_property_names()
+    for (mod, expected) in _expected_property_names
+        @testset "$(nameof(typeof(mod)))" begin
+            names = property_names(mod)
+            @test names isa Vector{String}
+            @test names == expected
+            @test allunique(names)
+            @test length(names) == num_properties(mod)
+
+            props = initialize_props(mod, _property_name_inputs)
+            @test length(props) == length(names)
+            for (name, value) in zip(names, props)
+                # ArrudaBoyce stores √n in the slot named "n"
+                if mod isa ArrudaBoyce && name == "n"
+                    @test_broken value ≈ _expected_property_value(name, _property_name_inputs)
+                else
+                    @test value ≈ _expected_property_value(name, _property_name_inputs)
+                end
+            end
+
+            # the Hyperelastic wrapper prepends density
+            model = Hyperelastic(mod)
+            @test property_names(model) == ["density"; expected]
+            @test length(property_names(model)) == num_properties(model)
+            @test length(initialize_props(model, _property_name_inputs)) == num_properties(model)
+            @test initialize_props(model, _property_name_inputs)[1] ≈ _property_name_inputs["density"]
+        end
+    end
+end
+
 function test_hyperelastic_models()
+    @testset "Property names" test_hyperelastic_property_names()
     test_arruda_boyce()
     test_gent()
     test_hencky()
