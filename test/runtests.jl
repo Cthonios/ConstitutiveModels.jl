@@ -86,6 +86,9 @@ end
 end
 
 @testset "Modules" begin
+    @testset "Heat capacity" begin
+        include("modules/TestHeatCapacity.jl")
+    end
     @testset "Heat conduction" begin
         include("modules/TestHeatConduction.jl")
     end

@@ -27,6 +27,9 @@ makedocs(;
             "models/finite_def_j2_plasticity.md"  
         ],
         "Modules"            => [
+            "Heat capacity" => [
+                "modules/heat_capacity/simple_heat_capacity.md"
+            ],
             "Heat conduction" => [
                 "modules/heat_conduction/fouriers_law.md"
             ],
@@ -40,7 +43,10 @@ makedocs(;
                 "modules/hyperelasticity/neohookean.md",
                 "modules/hyperelasticity/saint_venant_kirchoff.md",
                 "modules/hyperelasticity/seth_hill.md"
-            ]  
+            ],
+            "Thermal expansion" => [
+                "modules/thermal_expansion/linear_thermal_expansion.md"
+            ]
         ],
         "Utils"               => [
             "Elastic Constants" => "utils/elastic_constants.md",

@@ -1,25 +1,16 @@
 abstract type AbstractHeatConduction <: AbstractConstitutiveModule end
 
-# should we rename below to something like push-forward or pull-back?
-# TODO check against Gurtin-Fried-Anand
-# non-linear kinematics
-# function map_temperature_gradient(∇u::Tensor{2, 3, T, 9}, ∇θ) where T <: Number
-#     F = ∇u + one(∇u)
-#     J = det(F)
-#     C_inv = inv(tdot(F))
-#     return J * dot(C_inv, ∇θ)
-# end
-
-function _map_heat_flux(∇u::Tensor{2, 3, T, 9}, ∇θ) where T <: Number
+# ∇θ is the referential gradient. The spatial gradient is F⁻ᵀ∇θ, and the
+# Piola pull-back of a flux q is J F⁻¹ q, so for q = −k F⁻ᵀ∇θ the referential
+# flux is Q = −J F⁻¹ k F⁻ᵀ ∇θ, which is −k J C⁻¹ ∇θ for isotropic k.
+function _pull_back_conductivity(∇u::Tensor{2, 3, T, 9}, k) where T <: Number
     F = ∇u + one(∇u)
-    J = det(F)
-    return J * dot(inv(F), ∇θ)
+    F_inv = inv(F)
+    return det(F) * symmetric(F_inv ⋅ k ⋅ F_inv')
 end
 
 # linear kinematics
-function _map_heat_flux(::SymmetricTensor{2, 3, T, 6}, ∇θ) where T <: Number
-    return ∇θ
-end
+_pull_back_conductivity(::SymmetricTensor{2, 3, T, 6}, k) where T <: Number = k
 
 num_state_variables(::AbstractHeatConduction) = 0
 
@@ -38,7 +29,15 @@ end
 
 # implementations below
 
-# TODO make use MaterialSymmetry.jl interface
+"""
+$(TYPEDEF)
+
+Fourier's law ``\\mathbf{q} = -\\mathbf{k}\\nabla_x\\theta`` in the current configuration,
+with the conductivity ``\\mathbf{k}`` given by a second-order material symmetry
+(only `Isotropy{2}` for now, ``\\mathbf{k} = k\\mathbf{I}``).
+
+Properties: `["thermal conductivity"]`.
+"""
 struct FouriersLaw{S <: AbstractMaterialSymmetry{2}} <: AbstractHeatConduction
     symmetry::S
 
@@ -57,17 +56,25 @@ function property_names(model::FouriersLaw)
     end
 end
 
-# TODO check against Gurtin-Fried-Anand
+"""
+$(TYPEDSIGNATURES)
+
+``\\mathcal{D} = -\\frac{1}{\\theta^2}\\mathbf{Q}\\cdot\\nabla\\theta \\geq 0``
+"""
 function dissipation(model::FouriersLaw, props, kin, θ, ∇θ)
     q = heat_flux(model, props, kin, θ, ∇θ)
     return -(1 / (θ * θ)) * dot(q, ∇θ)
 end
 
+"""
+$(TYPEDSIGNATURES)
+
+For a displacement gradient `kin` and referential temperature gradient ``\\nabla\\theta``,
+the referential flux ``\\mathbf{Q} = -J\\mathbf{F}^{-1}\\mathbf{k}\\mathbf{F}^{-T}\\nabla\\theta``,
+which is ``-kJ\\mathbf{C}^{-1}\\nabla\\theta`` for isotropy. For a small strain `kin`,
+``\\mathbf{q} = -\\mathbf{k}\\nabla\\theta``.
+"""
 function heat_flux(model::FouriersLaw, props, kin, θ, ∇θ)
-    k = as_tensor(model.symmetry, props)
-    # ∇θ = map_temperature_gradient(kin, ∇θ)
-    q = -dot(k, ∇θ)
-    # return -dot(k, ∇θ)
-    Q = _map_heat_flux(kin, q)
-    return Q
+    k = _pull_back_conductivity(kin, as_tensor(model.symmetry, props))
+    return -dot(k, ∇θ)
 end
