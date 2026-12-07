@@ -24,6 +24,7 @@ makedocs(;
         "Notation"           => "notation.md",
         "Abstract Interface" => "abstract_interface.md",
         "Models"             => [
+            "models/fe_fv.md",
             "models/finite_def_j2_plasticity.md",
             "models/linear_thermoelastic.md",
             "models/thermal.md"

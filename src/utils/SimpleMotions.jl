@@ -80,7 +80,7 @@ function simulate_material_point(
     num_steps::Int = 101
 )
     # TODO allow for time history that is non-uniform
-    Δt = time_end / num_steps
+    Δt = time_end / (num_steps - 1)
 
     # initialize props
     props = initialize_props(model, props)
@@ -136,7 +136,7 @@ function simulate_material_point(
     num_steps::Int = 101
 )
     # TODO allow for time history that is non-uniform
-    Δt = time_end / num_steps
+    Δt = time_end / (num_steps - 1)
 
     # initialize props
     props = initialize_props(model, props)
