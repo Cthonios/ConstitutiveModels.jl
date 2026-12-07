@@ -62,26 +62,31 @@ end
 
 # Lagrangian moduli ℂ = 2∂S/∂C with S = C⁻¹A and E = ½ ln C:
 #   ℂ = C⁻¹ ⋅ (ℍ ⊡ ∂lnC/∂C) − (C⁻¹ ⊠ S + C⁻¹ ⊠̄ S)
-# where ℍ = ∂²ψ/∂E² = κ I⊗I + 2μ(𝕀 − ⅓ I⊗I), (A ⊠ B)ᵢⱼₖₗ = AᵢₖBⱼₗ and
-# (A ⊠̄ B)ᵢⱼₖₗ = AᵢₗBⱼₖ. The second term is 2(∂C⁻¹/∂C)A.
+# where ℍ = ∂A/∂E, (A ⊠ B)ᵢⱼₖₗ = AᵢₖBⱼₗ and (A ⊠̄ B)ᵢⱼₖₗ = AᵢₗBⱼₖ. The
+# second term is 2(∂C⁻¹/∂C)A. Valid for any isotropic A(E), which is coaxial
+# with C; returns ∂P/∂F.
+@inline function _log_strain_material_tangent(F, A, ℍ)
+    C  = tdot(F)
+    IC = inv(C)
+    S  = IC ⋅ A
+    ℂ  = IC ⋅ (ℍ ⊡ dlog(C)) - (otimesu(IC, S') + otimesl(IC, S'))
+    return _convect_tangent(ℂ, S, F)
+end
+
 """
 $(TYPEDSIGNATURES)
 """
 function material_tangent(::Hencky, props, ∇u, θ)
     κ, μ = props[1], props[2]
     F    = ∇u + one(∇u)
-    C    = tdot(F)
-    IC   = inv(C)
-    I    = one(C)
     E    = _hencky_strain(∇u)
-    S    = IC ⋅ (κ * tr(E) * I + 2μ * dev(E))
+    I    = one(E)
+    A    = κ * tr(E) * I + 2μ * dev(E)
 
     IxI  = I ⊗ I
     Isym = 0.5 * (otimesu(I, I) + otimesl(I, I))
     ℍ    = κ * IxI + 2μ * (Isym - IxI / 3)
-
-    ℂ = IC ⋅ (ℍ ⊡ dlog(C)) - (otimesu(IC, S') + otimesl(IC, S'))
-    return _convect_tangent(ℂ, S, F)
+    return _log_strain_material_tangent(F, A, ℍ)
 end
 
 p_wave_modulus(::Hencky, props) = props[1] + 4 * props[2] / 3
