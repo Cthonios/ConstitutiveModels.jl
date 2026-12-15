@@ -1,5 +1,5 @@
 # ports of OptimiSM's test_PhaseFieldThreshold
-function phase_field_threshold_helper(; finite_deformations = true)
+function phase_field_threshold_helper(; finite_deformations = true, residual_stiffness = nothing)
     model = PhaseFieldThreshold(; finite_deformations = finite_deformations)
     inputs = Dict{String, Any}(
         "density"                      => 1.,
@@ -8,6 +8,9 @@ function phase_field_threshold_helper(; finite_deformations = true)
         "critical energy release rate" => 40.,
         "regularization length"        => 1.
     )
+    if residual_stiffness !== nothing
+        inputs["residual stiffness"] = residual_stiffness
+    end
     return model, initialize_props(model, inputs)
 end
 
@@ -69,8 +72,8 @@ function test_phase_field_threshold_compression(finite_deformations)
 end
 
 # second derivatives agree with finite differences of the first
-function test_phase_field_threshold_hessians(finite_deformations)
-    model, props = phase_field_threshold_helper(; finite_deformations = finite_deformations)
+function test_phase_field_threshold_hessians(finite_deformations, k)
+    model, props = phase_field_threshold_helper(; finite_deformations = finite_deformations, residual_stiffness = k)
     Z = initialize_state(model)
     ∇u = Tensor{2, 3, Float64, 9}((0.05, 0.02, 0., -0.03, 0.04, 0., 0., 0., 0.))
     d, ∇d = 0.3, Vec{3, Float64}((0.2, -0.1, 0.))
@@ -92,8 +95,8 @@ function test_phase_field_threshold_hessians(finite_deformations)
 end
 
 # analytic derivatives agree with the AD fallbacks of AbstractPhaseFieldModel
-function test_phase_field_threshold_ad_fallback(finite_deformations, ∇u)
-    model, props = phase_field_threshold_helper(; finite_deformations = finite_deformations)
+function test_phase_field_threshold_ad_fallback(finite_deformations, ∇u, k)
+    model, props = phase_field_threshold_helper(; finite_deformations = finite_deformations, residual_stiffness = k)
     Z = initialize_state(model)
     d, ∇d = 0.3, Vec{3, Float64}((0.2, -0.1, 0.05))
     args = (model, props, Z, Z, 0., ∇u, 0., d, ∇d)
@@ -120,6 +123,28 @@ function test_phase_field_threshold_ad_fallback(finite_deformations, ∇u)
     )
 end
 
+# the residual stiffness k is optional, and fully damaged material keeps the
+# fraction k of its tensile energy and stiffness
+function test_phase_field_threshold_residual_stiffness(finite_deformations)
+    model, props0 = phase_field_threshold_helper(; finite_deformations = finite_deformations)
+    @test props0[6] == 0.
+    k = 1e-3
+    _, props = phase_field_threshold_helper(; finite_deformations = finite_deformations, residual_stiffness = k)
+    @test props[6] == k
+    Z = initialize_state(model)
+    ∇u = Tensor{2, 3, Float64, 9}((0.05, 0.02, 0., -0.03, 0.04, 0., 0., 0., 0.))
+    ∇d = zero(Vec{3, Float64})
+    ψ0 = strain_energy_density(model, props, ∇u, 0.)
+    @test ψ0 ≈ strain_energy_density(model, props0, ∇u, 0.)
+    @test strain_energy_density(model, props0, ∇u, 1.) ≈ 0. atol = 1e-14
+    @test strain_energy_density(model, props, ∇u, 1.) ≈ k * ψ0
+    A0 = material_tangent(model, props, Z, Z, 0., ∇u, 0., 0., ∇d)
+    A1 = material_tangent(model, props, Z, Z, 0., ∇u, 0., 1., ∇d)
+    A1_0 = material_tangent(model, props0, Z, Z, 0., ∇u, 0., 1., ∇d)
+    @test norm(A1) > 0.5 * k * norm(A0)
+    @test norm(A1) > norm(A1_0)
+end
+
 @testset "PhaseFieldThreshold" begin
     for finite_deformations in (true, false)
         # expansion and compression branches of the volumetric split
@@ -127,16 +152,20 @@ end
             Tensor{2, 3, Float64, 9}((0.05, 0.02, 0., -0.03, 0.04, 0., 0., 0., 0.)),
             Tensor{2, 3, Float64, 9}((-0.05, 0.02, 0.01, -0.03, -0.04, 0., 0.02, 0., 0.01))
         )
-            test_phase_field_threshold_ad_fallback(finite_deformations, ∇u)
+            for k in (nothing, 1e-3)
+                test_phase_field_threshold_ad_fallback(finite_deformations, ∇u, k)
+            end
         end
+        test_phase_field_threshold_residual_stiffness(finite_deformations)
         test_phase_field_threshold_zero_point(finite_deformations)
         test_phase_field_threshold_compression(finite_deformations)
-        test_phase_field_threshold_hessians(finite_deformations)
+        test_phase_field_threshold_hessians(finite_deformations, nothing)
+        test_phase_field_threshold_hessians(finite_deformations, 1e-3)
     end
     test_phase_field_threshold_rotation_invariance()
     test_phase_field_threshold_uniaxial()
     model, _ = phase_field_threshold_helper()
-    @test num_properties(model) == 5
+    @test num_properties(model) == 6
     @test num_state_variables(model) == 0
-    @test length(property_names(model)) == 5
+    @test length(property_names(model)) == 6
 end

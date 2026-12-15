@@ -27,6 +27,7 @@ makedocs(;
             "models/fe_fv.md",
             "models/finite_def_j2_plasticity.md",
             "models/linear_thermoelastic.md",
+            "models/phase_field.md",
             "models/thermal.md"
         ],
         "Modules"            => [

@@ -29,6 +29,7 @@ AbstractConstitutive
 │
 ├── AbstractConstitutiveModel
 │   ├── AbstractHyperelasticModel
+│   │   └── AbstractPhaseFieldModel
 │   ├── AbstractHypoelasticModel
 │   └── AbstractLinearElasticModel
 │
@@ -226,6 +227,24 @@ Examples include
 - nonlinear elasticity,
 - hyperelasticity,
 - finite-strain thermoelasticity.
+
+### Phase Field Models
+
+```julia
+AbstractPhaseFieldModel
+```
+
+are hyperelastic models that also receive a scalar phase ``d`` and its
+gradient ``\nabla d`` after the temperature,
+
+```math
+\psi(\nabla\mathbf{u},\theta,d,\nabla d,\mathbf{Z}),
+```
+
+and provide the first and second derivatives needed by coupled
+displacement–phase solvers through `phase_field_gradients` and
+`phase_field_hessians`. See [Phase Field Fracture](@ref) for the models and
+their formulation.
 
 ---
 

@@ -87,6 +87,7 @@ export LinearElastoplastic
 export LinearThermoelastic
 export LinearViscoelastic
 export PhaseFieldThreshold
+export PhaseFieldThresholdPlastic
 export Thermal
 
 # dependencies
@@ -127,6 +128,7 @@ include("models/LinearElastoplastic.jl")
 include("models/LinearThermoelastic.jl")
 include("models/LinearViscoelastic.jl")
 include("models/PhaseFieldThreshold.jl")
+include("models/PhaseFieldThresholdPlastic.jl")
 include("models/Thermal.jl")
 
 # some testing utils
