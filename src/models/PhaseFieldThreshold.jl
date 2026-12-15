@@ -7,7 +7,7 @@ regularization with tension-compression split of the volumetric energy
       + g_v\\,\\frac{\\kappa}{2}\\left(\\mathrm{tr}\\mathbf{E}\\right)^2
       + \\frac{3 G_c}{8}\\left(\\frac{d}{\\ell} + \\ell\\,\\nabla d\\cdot\\nabla d\\right)
 ```
-with ``g(d) = (1 - d)^2`` and ``g_v = g(d)`` in volumetric expansion,
+with ``g(d) = (1 - k)(1 - d)^2 + k`` and ``g_v = g(d)`` in volumetric expansion,
 ``\\mathrm{tr}\\mathbf{E} > 0``, and ``g_v = 1`` otherwise. The strain is
 the logarithmic strain ``\\mathbf{E} = \\frac{1}{2}\\ln\\mathbf{C}``, or the
 linear strain with `finite_deformations = false`. The linear term in ``d``
@@ -15,7 +15,9 @@ gives an elastic threshold, so the phase must be bounded below by
 ``d \\ge 0`` in the solver.
 
 Properties are the density, two elastic constants (see `ElasticConstants`),
-"critical energy release rate" ``G_c`` and "regularization length" ``\\ell``.
+"critical energy release rate" ``G_c``, "regularization length" ``\\ell``
+and the optional "residual stiffness" ``k``, zero by default, which keeps a
+fraction of the stiffness of fully damaged material.
 """
 struct PhaseFieldThreshold{FiniteDeformations} <: AbstractPhaseFieldModel
 end
@@ -33,24 +35,29 @@ function initialize_props(::PhaseFieldThreshold, inputs::Dict{String})
         get_real_property(inputs, "density"),
         elastic_props.κ, elastic_props.μ,
         get_real_property(inputs, "critical energy release rate"),
-        get_real_property(inputs, "regularization length")
+        get_real_property(inputs, "regularization length"),
+        get_real_property(inputs, "residual stiffness", 0.)
     ]
 end
 
-num_properties(::PhaseFieldThreshold) = 5
+num_properties(::PhaseFieldThreshold) = 6
 num_state_variables(::PhaseFieldThreshold) = 0
 
 function property_names(::PhaseFieldThreshold)
     return [
         "density", "bulk modulus", "shear modulus",
-        "critical energy release rate", "regularization length"
+        "critical energy release rate", "regularization length",
+        "residual stiffness"
     ]
 end
 
 @inline _phase_field_strain(::PhaseFieldThreshold{true}, ∇u) = _hencky_strain(∇u)
 @inline _phase_field_strain(::PhaseFieldThreshold{false}, ∇u) = symmetric(∇u)
 
-@inline _phase_field_degradation(d) = (1 - d) * (1 - d)
+# g(d) = (1 - k)(1 - d)² + k and its first two derivatives
+@inline _phase_field_degradation(props, d) = (1 - props[6]) * (1 - d) * (1 - d) + props[6]
+@inline _phase_field_degradation_d(props, d) = -2 * (1 - props[6]) * (1 - d)
+@inline _phase_field_degradation_dd(props, d) = 2 * (1 - props[6])
 
 # The strain energy splits as ψₑ = g(d) ψ⁺(E) + ψ⁻(E) with
 #   ψ⁺ = μ devE:devE + χ κ/2 (trE)²,   ψ⁻ = (1 − χ) κ/2 (trE)²,
@@ -76,7 +83,7 @@ $(TYPEDSIGNATURES)
 """
 function strain_energy_density(model::PhaseFieldThreshold, props, ∇u, d)
     _, _, ψ⁺, ψ⁻, _, _ = _phase_field_split(model, props, ∇u)
-    return _phase_field_degradation(d) * ψ⁺ + ψ⁻
+    return _phase_field_degradation(props, d) * ψ⁺ + ψ⁻
 end
 
 """
@@ -120,7 +127,7 @@ function pk1_stress(
     props, Z_old, Z_new, Δt, ∇u, θ, d, ∇d
 )
     _, _, _, _, T⁺, T⁻ = _phase_field_split(model, props, ∇u)
-    return _phase_field_pk1(model, ∇u, _phase_field_degradation(d) * T⁺ + T⁻)
+    return _phase_field_pk1(model, ∇u, _phase_field_degradation(props, d) * T⁺ + T⁻)
 end
 
 function material_tangent(
@@ -129,7 +136,7 @@ function material_tangent(
 )
     κ, μ = props[2], props[3]
     E, χ, _, _, T⁺, T⁻ = _phase_field_split(model, props, ∇u)
-    g = _phase_field_degradation(d)
+    g = _phase_field_degradation(props, d)
     I = one(E)
     IxI = I ⊗ I
     Isym = 0.5 * (otimesu(I, I) + otimesl(I, I))
@@ -143,8 +150,8 @@ function phase_field_gradients(
 )
     Gc, l = props[4], props[5]
     _, _, ψ⁺, _, T⁺, T⁻ = _phase_field_split(model, props, ∇u)
-    g = _phase_field_degradation(d)
-    dg = -2 * (1 - d)
+    g = _phase_field_degradation(props, d)
+    dg = _phase_field_degradation_d(props, d)
     P = _phase_field_pk1(model, ∇u, g * T⁺ + T⁻)
     f = dg * ψ⁺ + 3 * Gc / (8 * l)
     q = (3 * Gc * l / 4) * ∇d
@@ -158,8 +165,8 @@ function phase_field_hessians(
     Gc, l = props[4], props[5]
     _, _, ψ⁺, _, T⁺, _ = _phase_field_split(model, props, ∇u)
     A = material_tangent(model, props, Z_old, Z_new, Δt, ∇u, θ, d, ∇d)
-    B = _phase_field_pk1(model, ∇u, -2 * (1 - d) * T⁺)
-    c = 2 * ψ⁺
+    B = _phase_field_pk1(model, ∇u, _phase_field_degradation_d(props, d) * T⁺)
+    c = _phase_field_degradation_dd(props, d) * ψ⁺
     h = zero(∇d)
     G = (3 * Gc * l / 4) * one(Tensor{2, 3, eltype(∇d), 9})
     return A, B, c, h, G

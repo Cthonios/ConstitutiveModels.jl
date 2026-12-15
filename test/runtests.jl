@@ -111,6 +111,7 @@ end
     include("models/TestLinearElastoplastic.jl")
     include("models/TestLinearThermoelastic.jl")
     include("models/TestPhaseFieldThreshold.jl")
+    include("models/TestPhaseFieldThresholdPlastic.jl")
     include("models/TestThermal.jl")
 end
 

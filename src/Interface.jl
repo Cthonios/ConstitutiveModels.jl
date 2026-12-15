@@ -314,30 +314,30 @@ requires_temperature_gradient(::typeof(dissipation)) = true
 requires_temperature_gradient(::typeof(heat_flux)) = true
 # ---------------------------------------------------------------------------
 # Phase field fracture
-# ---------------------------------------------------------------------------
-#
-# A phase field model has a free energy density ψ(∇u, d, ∇d) in the
-# displacement gradient, a scalar phase (damage) d and its gradient ∇d,
-# called as
-#
-#     method(model, props, Z_old, Z_new, Δt, ∇u, θ, d, ∇d)
-#
-# Its stationarity conditions in (u, d) need the first derivatives
-#
-#     P = ∂ψ/∂∇u,   f = ∂ψ/∂d,   q = ∂ψ/∂∇d
-#
-# and Newton type solvers the second derivatives
-#
-#     𝔸 = ∂²ψ/∂∇u∂∇u,   B = ∂²ψ/∂∇u∂d,   c = ∂²ψ/∂d²,
-#     h = ∂²ψ/∂d∂∇d,    G = ∂²ψ/∂∇d∂∇d.
-#
-# The coupling ∂²ψ/∂∇u∂∇d is assumed to vanish, as it does for models whose
-# gradient term is a regularization of the crack surface alone.
-
 """
-A phase field fracture model; see the comment above for its interface.
-`pk1_stress` and `material_tangent` default to AD of `helmholtz_free_energy`
-like any hyperelastic model.
+A phase field fracture model, with a free energy density
+``\\psi(\\nabla\\mathbf{u}, d, \\nabla d)`` in the displacement gradient, a
+scalar phase (damage) ``d`` and its gradient, and methods called as
+`method(model, props, Z_old, Z_new, Δt, ∇u, θ, d, ∇d)`.
+[`phase_field_gradients`](@ref) returns the first derivatives
+```math
+\\mathbf{P} = \\frac{\\partial\\psi}{\\partial\\nabla\\mathbf{u}}, \\quad
+f = \\frac{\\partial\\psi}{\\partial d}, \\quad
+\\mathbf{q} = \\frac{\\partial\\psi}{\\partial\\nabla d}
+```
+and [`phase_field_hessians`](@ref) the second derivatives
+```math
+\\mathbb{A} = \\frac{\\partial^2\\psi}{\\partial\\nabla\\mathbf{u}\\,\\partial\\nabla\\mathbf{u}}, \\quad
+\\mathbf{B} = \\frac{\\partial^2\\psi}{\\partial\\nabla\\mathbf{u}\\,\\partial d}, \\quad
+c = \\frac{\\partial^2\\psi}{\\partial d^2}, \\quad
+\\mathbf{h} = \\frac{\\partial^2\\psi}{\\partial d\\,\\partial\\nabla d}, \\quad
+\\mathbf{G} = \\frac{\\partial^2\\psi}{\\partial\\nabla d\\,\\partial\\nabla d}
+```
+The coupling ``\\partial^2\\psi/\\partial\\nabla\\mathbf{u}\\,\\partial\\nabla d``
+is assumed to vanish, as it does when the gradient term only regularizes
+the crack surface. Only `helmholtz_free_energy` is required: `pk1_stress`,
+`material_tangent` and both methods above default to AD, and a model can
+override any of them with analytic expressions.
 """
 abstract type AbstractPhaseFieldModel <: AbstractHyperelasticModel end
 
@@ -372,8 +372,8 @@ function phase_field_gradients(
 end
 
 """
-`(𝔸, B, c, h, G)`, the second derivatives of the free energy density, see the
-comment above `AbstractPhaseFieldModel`.
+`(𝔸, B, c, h, G)`, the second derivatives of the free energy density, see
+[`AbstractPhaseFieldModel`](@ref).
 $(TYPEDSIGNATURES)
 """
 function phase_field_hessians(
