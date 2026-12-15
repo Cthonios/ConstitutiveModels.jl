@@ -312,3 +312,86 @@ kinematics(::AbstractLinearElasticModel) = LinearStrain()
 requires_temperature_gradient(_) = false
 requires_temperature_gradient(::typeof(dissipation)) = true
 requires_temperature_gradient(::typeof(heat_flux)) = true
+# ---------------------------------------------------------------------------
+# Phase field fracture
+# ---------------------------------------------------------------------------
+#
+# A phase field model has a free energy density ψ(∇u, d, ∇d) in the
+# displacement gradient, a scalar phase (damage) d and its gradient ∇d,
+# called as
+#
+#     method(model, props, Z_old, Z_new, Δt, ∇u, θ, d, ∇d)
+#
+# Its stationarity conditions in (u, d) need the first derivatives
+#
+#     P = ∂ψ/∂∇u,   f = ∂ψ/∂d,   q = ∂ψ/∂∇d
+#
+# and Newton type solvers the second derivatives
+#
+#     𝔸 = ∂²ψ/∂∇u∂∇u,   B = ∂²ψ/∂∇u∂d,   c = ∂²ψ/∂d²,
+#     h = ∂²ψ/∂d∂∇d,    G = ∂²ψ/∂∇d∂∇d.
+#
+# The coupling ∂²ψ/∂∇u∂∇d is assumed to vanish, as it does for models whose
+# gradient term is a regularization of the crack surface alone.
+
+"""
+A phase field fracture model; see the comment above for its interface.
+`pk1_stress` and `material_tangent` default to AD of `helmholtz_free_energy`
+like any hyperelastic model.
+"""
+abstract type AbstractPhaseFieldModel <: AbstractHyperelasticModel end
+
+"""
+The free energy density without the phase regularization.
+"""
+function strain_energy_density end
+
+"""
+The phase regularization part of the free energy density, ``G_c`` times the
+crack surface density.
+"""
+function phase_potential_density end
+
+"""
+`(P, f, q)`, the derivatives of the free energy density with respect to
+``\\nabla u``, ``d`` and ``\\nabla d``.
+$(TYPEDSIGNATURES)
+"""
+function phase_field_gradients(
+    model::AbstractPhaseFieldModel,
+    props, Z_old, Z_new, Δt, ∇u, θ, d, ∇d
+)
+    P = pk1_stress(model, props, Z_old, Z_new, Δt, ∇u, θ, d, ∇d)
+    f = Tensors.gradient(z -> helmholtz_free_energy(
+        model, props, Z_old, Z_new, Δt, ∇u, θ, z, ∇d
+    ), d)
+    q = Tensors.gradient(z -> helmholtz_free_energy(
+        model, props, Z_old, Z_new, Δt, ∇u, θ, d, z
+    ), ∇d)
+    return P, f, q
+end
+
+"""
+`(𝔸, B, c, h, G)`, the second derivatives of the free energy density, see the
+comment above `AbstractPhaseFieldModel`.
+$(TYPEDSIGNATURES)
+"""
+function phase_field_hessians(
+    model::AbstractPhaseFieldModel,
+    props, Z_old, Z_new, Δt, ∇u, θ, d, ∇d
+)
+    A = material_tangent(model, props, Z_old, Z_new, Δt, ∇u, θ, d, ∇d)
+    B = Tensors.gradient(z -> pk1_stress(
+        model, props, Z_old, Z_new, Δt, ∇u, θ, z, ∇d
+    ), d)
+    f(z, g) = Tensors.gradient(y -> helmholtz_free_energy(
+        model, props, Z_old, Z_new, Δt, ∇u, θ, y, g
+    ), z)
+    q(z, g) = Tensors.gradient(y -> helmholtz_free_energy(
+        model, props, Z_old, Z_new, Δt, ∇u, θ, z, y
+    ), g)
+    c = Tensors.gradient(z -> f(z, ∇d), d)
+    h = Tensors.gradient(g -> f(d, g), ∇d)
+    G = Tensors.gradient(g -> q(d, g), ∇d)
+    return A, B, c, h, G
+end

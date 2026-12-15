@@ -35,9 +35,13 @@ export as_tensor,
        pow,
        property_names,
        p_wave_modulus,
+       phase_field_gradients,
+       phase_field_hessians,
+       phase_potential_density,
        simulate_material_point,
        spatial_tangent,
        state_variable_names,
+       strain_energy_density,
        velocity_gradient,
        volumetric_strain,
        volumetric_strain_derivative,
@@ -82,6 +86,7 @@ export LinearElastic
 export LinearElastoplastic
 export LinearThermoelastic
 export LinearViscoelastic
+export PhaseFieldThreshold
 export Thermal
 
 # dependencies
@@ -121,6 +126,7 @@ include("models/LinearElastic.jl")
 include("models/LinearElastoplastic.jl")
 include("models/LinearThermoelastic.jl")
 include("models/LinearViscoelastic.jl")
+include("models/PhaseFieldThreshold.jl")
 include("models/Thermal.jl")
 
 # some testing utils
